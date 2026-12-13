@@ -12,7 +12,7 @@ nothing is claimed for IDs Gmail ignored.
 
 import os
 import sys
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import httplib2
 import pytest
@@ -142,7 +142,7 @@ async def test_removal_that_did_not_take_is_reported_unchanged():
 
 
 @pytest.mark.asyncio
-async def test_read_back_failure_is_reported_as_unverified():
+async def test_read_back_failure_is_reported_as_unverified(no_backoff):
     """A 500 on the read-back is not a 404 — we cannot claim either outcome."""
     service = _service({"msg-1": HttpError(_FakeResp(500), b"{}")})
 
@@ -177,7 +177,7 @@ async def test_missing_batch_result_is_not_applied_for_remove_only_request():
 
 @pytest.mark.asyncio
 async def test_retryable_batch_read_is_retried_sequentially(monkeypatch):
-    monkeypatch.setattr("gmail.gmail_tools.GMAIL_RATE_LIMIT_BACKOFF", 0)
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
     monkeypatch.setattr("gmail.gmail_tools.GMAIL_REQUEST_DELAY", 0)
     outcomes = iter([HttpError(_FakeResp(429), b"{}"), ["TRASH"]])
     service = _service({})

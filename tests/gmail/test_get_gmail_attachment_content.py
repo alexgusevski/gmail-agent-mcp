@@ -483,3 +483,47 @@ async def test_resolves_correct_filename_for_nested_smime_attachment(
     assert len(saved_files) == 1
     assert saved_files[0].suffix == ".pdf"
     assert saved_files[0].read_bytes() == payload
+
+
+@pytest.mark.asyncio
+async def test_download_by_index_or_handle(isolated_attachment_env, monkeypatch):
+    from unittest.mock import AsyncMock
+    from gmail import cli, sdk, gmail_compact
+
+    service = _build_mock_service(b"one")
+    account = "me@example.test"
+    monkeypatch.setattr(
+        gmail_compact, "account_service", AsyncMock(return_value=service)
+    )
+    monkeypatch.setattr(sdk, "_idle_services", {account: []})
+    messages = service.users().messages()
+    parts = messages.get().execute.return_value["payload"]["parts"]
+    parts.insert(
+        0, {"filename": "first.png", "body": {"attachmentId": "other", "size": 3}}
+    )
+    download = messages.attachments().get
+    download.reset_mock()
+    tool = _unwrap(get_gmail_attachment_content)
+    args = dict(service=service, message_id="mid", user_google_email=account)
+    assert "Invalid attachment_index" in await tool(**args, attachment_index=2)
+    assert "Error:" in await tool(**args, attachment_id="att#-1")
+    assert "Error:" in await tool(**args)
+    download.assert_not_called()
+    results = [
+        await tool(**args, attachment_index=1),
+        await tool(**args, attachment_id="att#1"),
+        await sdk.aattachment("mid", 1, account),
+        await sdk.aattachment("mid", "att#1", account),
+        await cli.run(["attachment", "-a", account, "mid", "1"]),
+        await cli.run(["attachment", "-a", account, "mid", "att#1"]),
+    ]
+    assert all("Filename: attachment.bin" in r for r in results)
+    assert download.call_count == len(results)
+    assert all(
+        c.kwargs == dict(userId="me", messageId="mid", id="att-123")
+        for c in download.call_args_list
+    )
+    params = get_tool_components(server)[
+        get_gmail_attachment_content.__name__
+    ].parameters
+    assert "attachment_id" not in params["required"]

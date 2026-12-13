@@ -85,6 +85,7 @@ def test_listed_tool_is_marked_through_the_entrypoint(
         "WORKSPACE_MCP_STATELESS_MODE": "false",
         "WORKSPACE_MCP_LOG_DIR": str(tmp_path / "logs"),
         "WORKSPACE_MCP_CREDENTIALS_DIR": str(tmp_path / "credentials"),
+        "FASTMCP_HOME": str(tmp_path / "fastmcp"),
     }
 
     result = subprocess.run(

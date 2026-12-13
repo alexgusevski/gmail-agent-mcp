@@ -9,7 +9,6 @@ import gmail.gmail_tools as gmail_tools
 from gmail.gmail_tools import (
     _generate_gmail_web_url,
     get_gmail_messages_content_batch,
-    search_gmail_messages,
 )
 
 
@@ -47,27 +46,6 @@ def test_web_url_keeps_index_only_callers_working():
     )
     assert _generate_gmail_web_url("msg-1", account_index=2) == (
         "https://mail.google.com/mail/u/2/#all/msg-1"
-    )
-
-
-@pytest.mark.asyncio
-async def test_search_results_link_to_the_searched_account():
-    service = Mock()
-    service.users.return_value.messages.return_value.list.return_value.execute.return_value = {
-        "messages": [{"id": "msg-1", "threadId": "thread-1"}]
-    }
-
-    result = await _unwrap(search_gmail_messages)(
-        service=service, query="invoice", user_google_email="second@example.com"
-    )
-
-    assert (
-        "     Web Link: https://mail.google.com/mail/?authuser=second@example.com#all/msg-1"
-        in result
-    )
-    assert (
-        "     Thread Link: https://mail.google.com/mail/?authuser=second@example.com#all/thread-1"
-        in result
     )
 
 

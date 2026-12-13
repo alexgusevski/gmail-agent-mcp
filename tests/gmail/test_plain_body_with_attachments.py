@@ -20,7 +20,7 @@ LONG_LINE = (
     "Thanks for your message. I am happy to move forward and I attach the "
     "draft agreement, which your lawyers can review or replace with their own."
 )
-BODY = f"Hi Jane,\n\n{LONG_LINE}\n\nBest,\nAlex"
+BODY = f"Hi Jane,\n\n{LONG_LINE}\n\nBest,\nJane"
 ATTACHMENT = {
     "content": base64.b64encode(b"%PDF-1.7 agreement").decode(),
     "filename": "agreement.pdf",

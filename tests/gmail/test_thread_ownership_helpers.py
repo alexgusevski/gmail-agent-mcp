@@ -55,16 +55,13 @@ def _thread(thread_id: str, messages: List[dict]) -> dict:
 
 class TestNormalization:
     def test_plain_email_lowercased(self):
-        assert _normalize_email("Alex@Scopestack.io") == "alex@scopestack.io"
+        assert _normalize_email("Jane@Example.org") == "jane@example.org"
 
     def test_plus_addressing_stripped(self):
-        assert _normalize_email("alex+foo@scopestack.io") == "alex@scopestack.io"
+        assert _normalize_email("jane+foo@example.org") == "jane@example.org"
 
     def test_display_name_stripped(self):
-        assert (
-            _normalize_email("Alex Reynolds <alex@alexreynolds.com>")
-            == "alex@alexreynolds.com"
-        )
+        assert _normalize_email("Jane Doe <jane@owner.test>") == "jane@owner.test"
 
     def test_empty_or_malformed_returns_empty(self):
         assert _normalize_email("") == ""
@@ -115,13 +112,13 @@ class TestDateParsing:
 
 
 class TestBallInCourt:
-    def test_vendor_replied_last_ball_on_alex(self):
+    def test_vendor_replied_last_ball_on_jane(self):
         thread = _thread(
             "t1",
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
                     to="vendor@example.com",
                 ),
@@ -129,16 +126,16 @@ class TestBallInCourt:
                     "m2",
                     "Vendor <vendor@example.com>",
                     "Tue, 15 Apr 2026 10:00:00 -0400",
-                    to="alex@alexreynolds.com",
+                    to="jane@owner.test",
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] == "user"
         assert result["last_sender"] == "Vendor <vendor@example.com>"
         assert result["message_count"] == 2
 
-    def test_alex_replied_last_ball_on_them(self):
+    def test_jane_replied_last_ball_on_them(self):
         thread = _thread(
             "t2",
             [
@@ -149,14 +146,14 @@ class TestBallInCourt:
                 ),
                 _msg(
                     "m2",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Tue, 15 Apr 2026 10:00:00 -0400",
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] == "them"
-        assert result["last_sender"] == "Alex <alex@alexreynolds.com>"
+        assert result["last_sender"] == "Jane <jane@owner.test>"
 
     def test_outbound_only_external_thread_ball_on_them(self):
         thread = _thread(
@@ -164,21 +161,21 @@ class TestBallInCourt:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
                     to="Vendor <vendor@example.com>",
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] == "them"
         assert result["participants"] == [
-            "alex@alexreynolds.com",
+            "jane@owner.test",
             "vendor@example.com",
         ]
 
     def test_plus_addressing_recognized_as_user(self):
-        """alex+foo@alexreynolds.com is still Alex."""
+        """jane+foo@owner.test is still Jane."""
         thread = _thread(
             "t3",
             [
@@ -189,18 +186,18 @@ class TestBallInCourt:
                 ),
                 _msg(
                     "m2",
-                    "Alex <alex+newsletter@alexreynolds.com>",
+                    "Jane <jane+newsletter@owner.test>",
                     "Tue, 15 Apr 2026 10:00:00 -0400",
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] == "them"
 
 
 class TestDrafts:
     def test_draft_excluded_from_last_determination(self):
-        """A newer DRAFT from Alex must NOT flip ball-in-court; drafts
+        """A newer DRAFT from Jane must NOT flip ball-in-court; drafts
         haven't been sent."""
         thread = _thread(
             "t4",
@@ -212,13 +209,13 @@ class TestDrafts:
                 ),
                 _msg(
                     "m2",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Tue, 15 Apr 2026 10:00:00 -0400",
                     draft=True,
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] == "user"  # Vendor is still last sent
         assert result["excluded_drafts"] == 1
         assert result["last_sender"] == "Vendor <vendor@example.com>"
@@ -229,13 +226,13 @@ class TestDrafts:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
                     draft=True,
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] is None
         assert result["excluded_drafts"] == 1
 
@@ -247,7 +244,7 @@ class TestParticipantsAndCounts:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
                     to="vendor@example.com",
                     cc="colleague@example.com",
@@ -256,23 +253,23 @@ class TestParticipantsAndCounts:
                     "m2",
                     "Vendor <vendor@example.com>",
                     "Mon, 14 Apr 2026 11:00:00 -0400",
-                    to="alex@alexreynolds.com",
+                    to="jane@owner.test",
                 ),
                 _msg(
                     "m3",
                     "Colleague <colleague@example.com>",
                     "Tue, 15 Apr 2026 08:00:00 -0400",
-                    to="alex@alexreynolds.com",
+                    to="jane@owner.test",
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert set(result["participants"]) == {
-            "alex@alexreynolds.com",
+            "jane@owner.test",
             "vendor@example.com",
             "colleague@example.com",
         }
-        assert result["message_count_by_sender"]["alex@alexreynolds.com"] == 1
+        assert result["message_count_by_sender"]["jane@owner.test"] == 1
         assert result["message_count_by_sender"]["vendor@example.com"] == 1
         assert result["message_count_by_sender"]["colleague@example.com"] == 1
 
@@ -288,17 +285,17 @@ class TestParticipantsAndCounts:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
                     to='"Doe, John" <john@example.com>, vendor@example.com',
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         # Exactly three real participants; no phantom entries from
         # mis-splitting a quoted display name.
         assert set(result["participants"]) == {
-            "alex@alexreynolds.com",
+            "jane@owner.test",
             "john@example.com",
             "vendor@example.com",
         }
@@ -306,7 +303,7 @@ class TestParticipantsAndCounts:
     def test_recipient_headers_are_case_insensitive_and_not_collapsed(self):
         message = _msg(
             "m-case",
-            "Alex <alex@alexreynolds.com>",
+            "Jane <jane@owner.test>",
             "Mon, 14 Apr 2026 09:00:00 -0400",
         )
         message["payload"]["headers"].extend(
@@ -318,11 +315,11 @@ class TestParticipantsAndCounts:
         )
 
         result = _analyze_thread_ownership_impl(
-            _thread("t-case", [message]), "alex@alexreynolds.com"
+            _thread("t-case", [message]), "jane@owner.test"
         )
 
         assert set(result["participants"]) == {
-            "alex@alexreynolds.com",
+            "jane@owner.test",
             "first@example.com",
             "second@example.com",
             "copied@example.com",
@@ -338,20 +335,20 @@ class TestParticipantsAndCounts:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
-                    to="alex+archive@alexreynolds.com",
+                    to="jane+archive@owner.test",
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] is None
 
 
 class TestEmptyAndMalformed:
     def test_empty_thread(self):
         result = _analyze_thread_ownership_impl(
-            {"id": "empty", "messages": []}, "alex@alexreynolds.com"
+            {"id": "empty", "messages": []}, "jane@owner.test"
         )
         assert result["message_count"] == 0
         assert result["ball_in_court_of"] is None
@@ -364,7 +361,7 @@ class TestEmptyAndMalformed:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "bad-date-value",
                     internal_date_ms="1713360000000",
                 ),
@@ -376,7 +373,7 @@ class TestEmptyAndMalformed:
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] == "user"
         assert result["last_sender"] == "Vendor <vendor@example.com>"
 
@@ -386,7 +383,7 @@ class TestEmptyAndMalformed:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Wed, 15 Apr 2026 09:00:00 -0400",
                     to="vendor@example.com",
                     internal_date_ms="1776160800000",
@@ -395,12 +392,12 @@ class TestEmptyAndMalformed:
                     "m2",
                     "Vendor <vendor@example.com>",
                     "Tue, 14 Apr 2026 09:00:00 -0400",
-                    to="alex@alexreynolds.com",
+                    to="jane@owner.test",
                     internal_date_ms="1776247200000",
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] == "user"
         assert result["last_sender"] == "Vendor <vendor@example.com>"
 
@@ -416,7 +413,7 @@ class TestEmptyAndMalformed:
                 # No timezone on Date header → naive after parsing
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00",
                     to="vendor@example.com",
                 ),
@@ -427,13 +424,13 @@ class TestEmptyAndMalformed:
                     "m2",
                     "Vendor <vendor@example.com>",
                     "not-a-valid-date",
-                    to="alex@alexreynolds.com",
+                    to="jane@owner.test",
                     internal_date_ms="1776600000000",
                 ),  # ~Apr 2026
             ],
         )
         # If regression, this raises TypeError from > comparison
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] == "user"
         assert result["last_sender"] == "Vendor <vendor@example.com>"
 
@@ -446,14 +443,14 @@ class TestEmptyAndMalformed:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
                 ),
                 # Second message has no parseable email in From
                 _msg("m2", "No Email Here", "Tue, 15 Apr 2026 09:00:00 -0400"),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["ball_in_court_of"] is None
 
     def test_single_message_thread(self):
@@ -467,7 +464,7 @@ class TestEmptyAndMalformed:
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         assert result["message_count"] == 1
         assert result["ball_in_court_of"] == "user"
         assert result["last_sender"] == "Vendor <vendor@example.com>"
@@ -486,21 +483,21 @@ class TestEmptyAndMalformed:
                 # Non-draft: user → self (archival / forward-to-self)
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
-                    to="alex+archive@alexreynolds.com",
+                    to="jane+archive@owner.test",
                 ),
                 # Draft naming an external recipient, never sent
                 _msg(
                     "m2",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Tue, 15 Apr 2026 09:00:00 -0400",
                     to="vendor@example.com",
                     draft=True,
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
         # No external party has SENT anything, so this is a self-only
         # thread for ball-in-court purposes. Must return None.
         assert result["ball_in_court_of"] is None
@@ -521,7 +518,7 @@ class TestEmptyAndMalformed:
             [
                 _msg(
                     "m1",
-                    "Alex <alex@alexreynolds.com>",
+                    "Jane <jane@owner.test>",
                     "Mon, 14 Apr 2026 09:00:00 -0400",
                 ),
                 # From is just a display name with no address. To is also
@@ -534,7 +531,7 @@ class TestEmptyAndMalformed:
                 ),
             ],
         )
-        result = _analyze_thread_ownership_impl(thread, "alex@alexreynolds.com")
+        result = _analyze_thread_ownership_impl(thread, "jane@owner.test")
 
         # Every participant must be a real address (contains "@")
         for p in result["participants"]:

@@ -49,7 +49,7 @@ def _patch(monkeypatch, public_key, cfg):
 
 def _make(priv, **claims):
     payload = {
-        "email": "andy@scientist.com",
+        "email": "andy@example.com",
         "exp": int(time.time()) + 300,
         "aud": "expected-aud",
     }
@@ -62,15 +62,15 @@ def test_valid_assertion_returns_claims_and_email(monkeypatch, ec_keypair):
     _patch(monkeypatch, pub, _Cfg())
     token = _make(priv)
     claims = gi.verify_gateway_assertion(token)
-    assert claims is not None and claims["email"] == "andy@scientist.com"
-    assert gi.extract_email_from_assertion(token) == "andy@scientist.com"
+    assert claims is not None and claims["email"] == "andy@example.com"
+    assert gi.extract_email_from_assertion(token) == "andy@example.com"
 
 
 def test_email_is_lowercased(monkeypatch, ec_keypair):
     priv, pub = ec_keypair
     _patch(monkeypatch, pub, _Cfg())
-    token = _make(priv, email="Andy@Scientist.com")
-    assert gi.extract_email_from_assertion(token) == "andy@scientist.com"
+    token = _make(priv, email="Andy@Example.com")
+    assert gi.extract_email_from_assertion(token) == "andy@example.com"
 
 
 def test_principal_email_is_trimmed_validated_and_lowercased():

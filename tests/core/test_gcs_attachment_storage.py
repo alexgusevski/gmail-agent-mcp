@@ -333,7 +333,9 @@ class TestStatelessToolsStageToGcs:
         _assert_staged_off_event_loop(gcs_backend)
 
     @pytest.mark.asyncio
-    async def test_gmail_attachment(self, gcs_backend):
+    async def test_gmail_attachment(self, gcs_backend, tmp_path, monkeypatch):
+        monkeypatch.setenv("GMAIL_QUOTA_DIR", str(tmp_path / "quota"))
+        monkeypatch.setenv("GMAIL_MAILBOXES_FILE", str(tmp_path / "mailboxes.json"))
         service = Mock()
         service.users().messages().attachments().get().execute.return_value = {
             "size": 5,
@@ -352,13 +354,15 @@ class TestStatelessToolsStageToGcs:
         assert _assert_staged_off_event_loop(gcs_backend).content == b"hello"
 
     @pytest.mark.asyncio
-    async def test_gmail_full_message_export(self, gcs_backend):
+    async def test_gmail_full_message_export(self, gcs_backend, tmp_path, monkeypatch):
         """Stateless + GCS stages the export instead of inlining it.
 
         Without a bucket, a stateless deployment has nowhere to put the file and
         inlines the whole message, which is what the export exists to avoid. The
         bucket is not instance-local, so staging works even there.
         """
+        monkeypatch.setenv("GMAIL_QUOTA_DIR", str(tmp_path / "quota"))
+        monkeypatch.setenv("GMAIL_MAILBOXES_FILE", str(tmp_path / "mailboxes.json"))
         service = Mock()
         service.users().messages().get().execute.return_value = {
             "id": "m1",

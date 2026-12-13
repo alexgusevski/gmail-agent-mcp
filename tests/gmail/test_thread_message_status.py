@@ -74,8 +74,10 @@ async def test_thread_content_marks_draft_and_trashed_messages() -> None:
         service=service, thread_id="t1", user_google_email=USER
     )
 
-    assert [line for line in result.splitlines() if line.startswith("===")] == [
-        "=== Message 1 ===",
-        "=== Message 2 [DRAFT, NOT SENT, IN TRASH] ===",
-        "=== Message 3 ===",
-    ]
+    heads = [line for line in result.splitlines() if line.startswith("[")]
+    assert len(heads) == 3
+    assert "DRAFT by us (unsent)" in heads[1] and "TRASH" in heads[1]
+    assert "SENT by us" in heads[2]
+    # The trashed draft is neither pending nor the last message.
+    assert "DRAFT pending" not in result.splitlines()[0]
+    assert "last: SENT by us" in result.splitlines()[0]

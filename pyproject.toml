@@ -64,6 +64,8 @@ Changelog = "https://github.com/taylorwilsdon/google_workspace_mcp/releases"
 [project.scripts]
 workspace-mcp = "main:main"
 workspace-cli = "core.cli:main"
+gmail-cli = "gmail.cli:main"
+gmail-py = "gmail.sdk:main"
 
 [project.optional-dependencies]
 gcs = [

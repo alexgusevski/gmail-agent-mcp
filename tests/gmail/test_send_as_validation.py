@@ -101,28 +101,28 @@ async def test_send_rejects_an_alias_still_pending_verification():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [None, "verificationStatusUnspecified"])
-async def test_send_allows_an_alias_without_a_pending_status(status):
+async def test_send_rejects_an_alias_without_accepted_status(status):
     unreported = {k: v for k, v in ACCEPTED_ALIAS.items() if k != "verificationStatus"}
     if status:
         unreported["verificationStatus"] = status
     service = _service_with_send_as([PRIMARY, unreported])
 
-    await _send(service, from_email="brand@example.com")
-
-    assert "brand@example.com" in _sent_message(service)["From"]
+    with pytest.raises(ToolError, match="Verified addresses: primary@example.com"):
+        await _send(service, from_email="brand@example.com")
+    service.users.return_value.messages.return_value.send.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_send_skips_validation_when_send_as_settings_are_unreadable():
+async def test_send_rejects_explicit_from_when_send_as_list_is_empty():
     service = _service_with_send_as([])
 
-    await _send(service, from_email="whatever@example.com")
-
-    assert "whatever@example.com" in _sent_message(service)["From"]
+    with pytest.raises(ToolError, match="Verified addresses"):
+        await _send(service, from_email="whatever@example.com")
+    service.users.return_value.messages.return_value.send.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_send_without_from_email_keeps_the_authenticated_sender():
+async def test_send_without_from_email_uses_the_gmail_default_sender():
     default_alias = dict(ACCEPTED_ALIAS, isDefault=True, signature="Brand sig")
     primary = dict(PRIMARY, isDefault=False, signature="Primary sig")
     service = _service_with_send_as([primary, default_alias])
@@ -130,8 +130,8 @@ async def test_send_without_from_email_keeps_the_authenticated_sender():
     await _send(service)
 
     sent = _sent_message(service)
-    assert sent["From"] == "Primary Person <primary@example.com>"
-    assert "Primary sig" in sent.get_body().get_content()
+    assert sent["From"] == "Brand Team <brand@example.com>"
+    assert "Brand sig" in sent.get_body().get_content()
 
 
 @pytest.mark.asyncio
@@ -178,7 +178,7 @@ async def test_send_without_from_email_tolerates_an_unlisted_login_address():
     await _send(service)
 
     sent = _sent_message(service)
-    assert sent["From"] == "Primary Person <primary@example.com>"
+    assert sent["From"] == "Primary Person <login@example.com>"
     assert "Login sig" in sent.get_body().get_content()
 
 

@@ -2,27 +2,161 @@
 
 MCP tools for Gmail message search, sending, drafting, labels, and filters. All tools require `user_google_email` (string, required).
 
+For triage use state=our_turn, only=humans.
+
 ## Contents
-- Search & Read: search_gmail_messages, get_gmail_message_content, get_gmail_messages_content_batch, get_gmail_thread_content, get_gmail_threads_content_batch, get_gmail_attachment_content
-- Send & Draft: send_gmail_message, draft_gmail_message
+- Mailboxes and ignore tags: gmail_mailboxes, gmail_ignore
+- Search & Read: search_gmail_messages, gmail_query, get_gmail_message_content, get_gmail_messages_content_batch, get_gmail_thread_content, get_gmail_threads_content_batch, get_gmail_attachment_content
+- Scripting Gmail (gmail.sdk)
+- Send & Draft: send_gmail_message, draft_gmail_message, manage_gmail_draft, manage_gmail_send_as
 - Label Management: list_gmail_labels, manage_gmail_label, modify_gmail_message_labels, batch_modify_gmail_message_labels
 - Filter Management: list_gmail_filters, manage_gmail_filter
 - Tips
 
 ---
 
+## Mailboxes and ignore tags
+
+Call `gmail_mailboxes` once to pick a mailbox and From address. Use
+`refresh=true` after adding aliases, `details=true` for all aliases and domains,
+and `output="json"` for structured results. Equivalents are `mailboxes()` in
+gmail-py and `gmail-cli mailboxes [--refresh] [--details] [--json]`.
+
+Counts cover Sent recipients (To, Cc, Bcc) over the rolling window from
+`GMAIL_SEND_CAPS_FILE`. Times are UTC. JSON `today` starts at UTC midnight.
+Domain totals combine all registered mailboxes. Compact mode shows alias counts
+and every active or near-cap domain. Use `details=true` for alias lists and idle domains. Check `errors` for unavailable mailboxes. This snapshot excludes pending
+reservations. Send enforcement and `manage_gmail_send_as(action="quota")` retain
+their existing scope and reservation checks.
+
+Keep the registry private at `GMAIL_MAILBOXES_FILE` (default
+`~/.local/share/workspace-mcp/mailboxes.json`). See [example JSON](../../../docs/mailboxes.example.json).
+Each entry in `mailboxes` needs an `address`, one-line `purpose`, boolean `default`
+and optional `notes`. Refresh fills `send_as` (address, optional display_name,
+is_default) and top-level `refreshed_at`, retaining cached aliases on failure.
+A missing file has no default accounts. Pass explicit accounts or create the registry.
+Reply state recognizes every registered mailbox and alias, their private domains
+and comma-separated `GMAIL_OUR_ADDRESSES`, even when searching one inbox.
+
+Search and query use all default mailboxes unless `accounts` is supplied.
+`user_google_email` selects the authenticated client. Use `accounts=[address]`
+to narrow a search, or repeat `-a` in the CLI. A search `page_token` belongs to one mailbox.
+For `gmail_query`, repeat the same plan with `next_page` until no token remains.
+The page line counts displayed rows. Later candidates may merge or be filtered.
+
+Search, query and mailbox overview share a quota retry budget per call.
+`wait_budget_seconds` (CLI `--wait-budget-seconds`) defaults to 45 seconds from
+the first quota error. A longer Retry-After returns INCOMPLETE immediately.
+Check mailbox coverage before interpreting zero results. The shared pacer
+defaults to 4 requests per second per mailbox (`GMAIL_REQUESTS_PER_SECOND`),
+counts batch items individually and halves the rate for 60 seconds on quota errors.
+
+- `gmail_ignore(thread_ids=["T"], user_google_email="ops@example.org")` applies
+  the registry's `ignore_label` (default `agent/ignore`) to existing messages.
+  An untagged real reply resurfaces the thread. Nothing is deleted.
+- `senders=["receipts@billing.example", "@digest.example", "weekly-digest"]`
+  adds global `ignore_senders` patterns. Matching is case-insensitive by exact
+  address, exact domain or substring. Every live sender must match to hide a
+  thread by sender alone.
+- `gmail_ignore(senders=["@bot.example"], automated=true, user_google_email="ops@example.org")`
+  or `gmail-cli ignore --automated --sender @bot.example` adds a pattern to
+  `automated_senders` using the same matching rules. Add `undo=true` or `--undo`
+  to remove it. A match on the last live inbound sender marks the thread
+  automated without hiding it. See the example registry for suggested patterns.
+- Use `include_ignored=true` (`--include-ignored`) to audit marked threads.
+  Counts cover hidden threads among fetched hits, before the state filter.
+  Repeat the ignore call with `undo=true` to remove tags or patterns.
+- SDK and CLI examples are `ignore(thread_ids=["T"], account="ops@example.org")`
+  and `gmail-cli ignore -a ops@example.org -t T --sender @digest.example --undo`.
+  Sender-only SDK and CLI updates need no Gmail access.
+
+### gmail_mailboxes
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | Authenticated account |
+| details | boolean | no | false | Include all aliases and domains |
+| refresh | boolean | no | false | Update aliases, DNS and warmup status |
+| output | string | no | text | text or json |
+| wait_budget_seconds | number | no | 45 | Quota retry wait budget |
+
+### gmail_ignore
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | Mailbox for thread labels |
+| thread_ids | array of strings | no | null | Threads to label |
+| senders | array of strings | no | null | Global sender patterns |
+| undo | boolean | no | false | Remove labels or patterns |
+| automated | boolean | no | false | Classify matching senders as automated |
+
 ## Search & Read
 
+**Reply address.** Read `reply from:` on the thread before replying, even when a
+search hit is older. The latest inbound message supplies the first address in
+To, Cc, Delivered-To, then X-Original-To that matches this mailbox or one of
+its registered send-as aliases. If we wrote last, the row shows our From address.
+Pending drafts do not override a live message. A leading `?` means no match.
+Check the suggested address before using it. The suggestion prefers a registered
+`support@` address on the recipient’s domain and otherwise uses the mailbox.
+JSON thread summaries expose `reply_from`, its compatibility alias `via`, and
+the boolean `automated`. These fields also appear in thread `analysis`.
+
+**People first.** Search and query text count distinct threads and list people
+before automated mail within each page, preserving order in each group. Only
+the last inbound message counts. A no-reply sender, List-Unsubscribe, List-Id,
+Precedence of bulk/list/junk, or Auto-Submitted other than no marks it automated.
+Automated threads take one line each, even with multiple hits or `read_last_n`
+set. Use `expand_automated=true` (CLI `--expand-automated`, SDK
+`expand_automated=True`) to see the usual rows and requested bodies.
+JSON keeps the original order and body settings.
+
 ### search_gmail_messages
-Search messages by query. Returns message IDs, thread IDs, and Gmail web links.
+Search messages by query. Each hit shows date (UTC), from, to, subject, labels,
+snippet, ids and its thread context: `msg 3/5 in thread T · last: SENT by us 11 Dec ·
+WE replied last · 1 DRAFT pending`. A hit is one message; read the thread state before
+following up.
 
 | Parameter | Type | Required | Default | Notes |
 |-----------|------|----------|---------|-------|
 | query | string | yes | | Gmail search query (see operators below) |
 | user_google_email | string | yes | | |
-| page_size | integer | no | 10 | Max results per page |
+| wait_budget_seconds | number | no | 45 | Quota retry wait budget |
+| accounts | array of strings | no | null | Registry defaults |
+| include_ignored | boolean | no | false | Show ignored threads |
+| only | string | no | "all" | "humans" or "automated" filters threads per page after any state filter (CLI `--only humans`) |
+| expand_automated | boolean | no | false | Show full rows for automated threads in text |
+| page_size | integer | no | 10 | Max results per mailbox page |
 | page_token | any | no | | Pagination token |
-| include_headers | boolean | no | false | Also return Subject, From, Date and label IDs per result; costs one metadata read per result |
+| group_by_thread | boolean | no | false | One row per thread: count, last sender, reply state |
+| output | string | no | "text" | "text" or "json" |
+| include_headers | boolean | no | true | Deprecated, ignored: headers are always included |
+
+### gmail_query
+Search, group into threads and read them in one call, optionally across accounts.
+Prefer it over search plus one read per thread. With several accounts a thread answered
+from the other mailbox is marked `ALSO in <account> thread X: WE replied last`.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | Primary authenticated client |
+| include_unreplyable | boolean | no | false | Include no-reply senders in our_turn |
+| query | string or array of strings | no | null | One or more Gmail search queries; omit for thread_ids or a state filter |
+| thread_ids | array of strings | no | null | Threads to include without searching |
+| accounts | array of strings | no | null | Registry defaults |
+| include_ignored | boolean | no | false | Show ignored threads |
+| only | string | no | "all" | "humans" or "automated" filters threads per page after any state filter (CLI `--only humans`) |
+| expand_automated | boolean | no | false | Show full rows for automated threads in text |
+| max_results | integer | no | 10 | Max candidate threads per query per account (1 to 50) |
+| next_page | string | no | null | Continue the same query with the returned token |
+| wait_budget_seconds | number | no | 45 | Quota retry wait budget |
+| read_last_n | integer | no | 0 | 0 = one row per thread; N = also the newest N messages with bodies |
+| state | string | no | "any" | "our_turn" (they wrote last, no reply from any listed account), "their_turn" or "draft_pending" |
+| include_drafts | boolean | no | true | false hides draft messages (still counted) |
+| keep_quotes | boolean | no | false | Keep quoted history and signatures |
+| max_body_chars | integer | no | 1500 | Per-message body cap |
+| max_output_chars | integer | no | 20000 | Total output cap; threads that do not fit are listed by row or id |
+| output | string | no | "text" | "text" or "json" |
 
 ### get_gmail_message_content
 Get full content of a single message (subject, sender, recipients, date, Message-ID, body).
@@ -39,6 +173,7 @@ Get full content of a single message (subject, sender, recipients, date, Message
 | page_offset | integer | no | null | Start at 0 to return JSON body pages; follow next_offset until complete=true. Character offsets, not bytes. Requires format="full", full=false, body_format="text" or "html" |
 | page_size | integer | no | 20000 | Body characters per page, 1 to 20,000; requires page_offset |
 | expected_sha256 | string | no | null | Previous body_sha256; rejects a changed representation. Requires page_offset |
+| thread_context | boolean | no | true | First line says where the message sits in its thread (ids before/after, last sender, reply state); false saves one API call |
 
 Keep body_format and include_links unchanged while paging. The JSON includes body,
 page_offset, next_offset, total_chars, complete, and body_sha256, plus a headers object
@@ -70,6 +205,10 @@ Get all messages in a conversation thread.
 | body_format | string | no | "text" | "text" (plaintext, HTML converted as fallback), "html" (raw HTML body) or "raw" (decoded MIME) |
 | include_analysis | boolean | no | false | Return a dict with the thread content plus ownership analysis (last sender, ball-in-court verdict, per-sender counts, participants) instead of a string |
 | include_links | boolean | no | false | Append a LINKS section listing the http(s) URLs from the HTML body that the text output omits; only applies to body_format="text" |
+| last_n | integer | no | null | Only the newest N messages; earlier ones are listed by id |
+| max_body_chars | integer | no | 4000 | Per-message body cap; 0 = no cap |
+| keep_quotes | boolean | no | false | Keep quoted history ("On … wrote:", `>` lines) and signatures, which are stripped by default |
+| include_drafts | boolean | no | true | false hides draft messages; the summary line still counts them |
 
 ### get_gmail_threads_content_batch
 Get content of multiple threads in one request. Auto-batches in chunks of 25.
@@ -80,6 +219,10 @@ Get content of multiple threads in one request. Auto-batches in chunks of 25.
 | user_google_email | string | yes | | |
 | body_format | string | no | "text" | "text" (plaintext, HTML converted as fallback), "html" (raw HTML body) or "raw" (decoded MIME) |
 | include_links | boolean | no | false | Append a LINKS section listing the http(s) URLs from the HTML body that the text output omits; only applies to body_format="text" |
+| last_n | integer | no | null | Only the newest N messages; earlier ones are listed by id |
+| max_body_chars | integer | no | 4000 | Per-message body cap; 0 = no cap |
+| keep_quotes | boolean | no | false | Keep quoted history ("On … wrote:", `>` lines) and signatures, which are stripped by default |
+| include_drafts | boolean | no | true | false hides draft messages; the summary line still counts them |
 
 ### get_gmail_attachment_content
 Download an attachment to local disk (stdio mode) or get a temporary URL (HTTP mode, 1-hour expiry).
@@ -93,6 +236,53 @@ Download an attachment to local disk (stdio mode) or get a temporary URL (HTTP m
 | return_base64 | boolean | no | false | Also include the attachment as standard base64 in the response, for clients that cannot reach the file path or URL |
 
 ---
+
+## Scripting Gmail (gmail.sdk)
+
+Run `gmail-py script.py` or `gmail-py -c 'print(render(search("is:unread")))'`.
+Both also work with `python -m gmail.sdk` and pre-import the SDK functions.
+For ordinary Python files, import what you need from `gmail.sdk`. The SDK uses
+the same stored Gmail credentials as `gmail-cli` and returns plain Python dicts.
+Search and query default to all enabled mailboxes. Single thread, message and draft reads use the first default. Only `ignore` writes to Gmail.
+
+- `search(query, account=None, max_results=10, threads=False, page_token=None, *, accounts=None, include_ignored=False, wait_budget_seconds=45)` returns hits, threads and `next_page_token` for one mailbox. Multiple mailboxes return per-mailbox `results` and `errors`. `threads=True` groups the text by thread.
+- `thread(thread_id, account=None, last_n=None, keep_quotes=False, max_body_chars=4000, include_drafts=True)` returns the thread summary and selected messages in order.
+- `message(message_id, account=None)` returns one message and its context in the thread.
+- `query(queries=None, accounts=None, max_results=10, read_last_n=0, state="any", ...)` takes a search string or list and returns `threads`, `matched`, and `errors`. Other options include `include_ignored`, `thread_ids`, `include_drafts`, `keep_quotes`, `max_body_chars`, `max_output_chars` (text only), `cross_check` and `all_pages`. With `all_pages=True`, `max_results` is the page size.
+- `drafts(account=None, query=None, *, max_results=50, page_token=None)` lists draft and message IDs. Pass Gmail's `nextPageToken` back as `page_token` for more.
+- `render(view_or_list)` returns compact text. Draft listings and errors render as JSON.
+- Async calls are `amailboxes`, `aignore`, `asearch`, `athread`, `amessage`, `aquery`, and `adrafts`. `await gather(*coros)` runs up to four calls at a time and returns results in input order. A failed call returns `{"error": "...", "type": "..."}`.
+
+Search default inboxes for Jane, read up to five threads that need a reply,
+and give each one line. Drafts count among the last three messages.
+
+```python
+import asyncio
+
+async def main():
+    plan = await aquery("jane", state="our_turn")
+    if plan["errors"]:
+        raise RuntimeError("\n".join(plan["errors"]))
+    views = await gather(*(athread(t["thread_id"], t["account"], last_n=3)
+                           for t in plan["threads"][:5]))
+    for view in views:
+        if "error" in view:
+            raise RuntimeError(view["error"])
+        print(view["account"], view["thread_id"], view["subject"], len(view["messages"]))
+
+asyncio.run(main())
+```
+
+Show all threads matching the last seven days across all default mailboxes where we owe a
+reply, oldest last-message date first.
+
+```python
+plan = query("newer_than:7d", max_results=100, all_pages=True, state="our_turn")
+if plan["errors"]:
+    raise RuntimeError("\n".join(plan["errors"]))
+for t in reversed(plan["threads"]):
+    print(t["last"]["date"], t["account"], t["thread_id"], t["subject"])
+```
 
 ## Send & Draft
 
@@ -109,6 +299,7 @@ Send an email. Supports new messages, replies, forwards, HTML, attachments, CC/B
 | forward_message_id | string | no | | Gmail message ID to forward instead of composing; reply and signature options do not apply |
 | include_forwarded_attachments | boolean | no | true | Carry over the original's attachments; ignored unless forward_message_id is set |
 | user_google_email | string | yes | | |
+| reply_to_inbound | boolean | no | false | Use the reply cap for a verified inbound thread at send time |
 | cc | string | no | | |
 | bcc | string | no | | |
 | from_name | string | no | | Display name, e.g. "John Doe" |
@@ -146,13 +337,52 @@ Create a draft. Same capabilities as send (including forwards and reply_all).
 | thread_id | string | no | | For reply drafts; defaults to its latest non-draft, non-trash message with an RFC `Message-ID` |
 | in_reply_to | string | no | | RFC Message-ID of a specific reply target; omit for the latest eligible message |
 | references | string | no | | Optional Message-ID ancestry chain; normally derived from thread_id |
-| attachments | array | no | | Same format as send |
+| attachments | array | no | | Same format as send. Existing Gmail attachments also accept `message_id`, `attachment_id` and `filename` |
 | include_signature | boolean | no | true | Append Gmail signature if available |
 | reply_all | boolean | no | false | Derive recipients from the thread: To = sender being replied to, Cc = other participants (minus you and from_email). Requires thread_id; explicit to/cc win |
 | quote_original | boolean | no | false | Quote the message being replied to, as Gmail web does (requires thread_id); if the quote cannot be built the result says why |
 | priority | string | no | normal | `high` or `low` adds Importance / X-Priority / Priority headers that Outlook, Apple Mail and Thunderbird display; Gmail does not show them |
 
-Operational Gmail settings errors such as rate limits abort draft creation instead of silently falling back to a potentially unintended sender.
+An explicit From must be the mailbox's primary address or an accepted send-as alias. This also applies when signatures are off.
+
+### manage_gmail_draft
+Read or manage existing drafts. Update keeps omitted fields, existing attachments and reply headers.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| action | string | yes | | list, get, update, send or delete |
+| user_google_email | string | yes | | Owning mailbox |
+| reply_to_inbound | boolean | no | false | Use the reply cap for a verified inbound thread at send time |
+| query | string | no | null | Gmail search filter for list |
+| draft_id | string | except list and quota | | Gmail draft ID |
+| page_size | integer | no | 50 | List page size, up to 500 |
+| page_token | string | no | | List token from the previous page |
+| to | string | no | | Update To. Empty clears the header |
+| cc | string | no | | Update Cc. Empty clears the header |
+| bcc | string | no | | Update Bcc. Empty clears the header |
+| subject | string | no | | Replace subject. Gmail requires a matching subject to keep a reply in its original thread |
+| body | string | no | | Replace body. Empty clears it |
+| body_format | string | no | plain | Format of the replacement body, plain or html |
+| from_email | string | no | | Verified From address |
+| from_name | string | no | | Replace the From display name |
+| add_attachments | array | no | | Same format as draft_gmail_message |
+| remove_attachment_indexes | array | no | | Zero-based indexes from the current draft's get result |
+
+### manage_gmail_send_as
+Use list to find verified From addresses. Create, delete, verify and edits to non-primary addresses require a delegated Workspace service account.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| action | string | yes | | list, quota, get, create, update, delete or verify. Verify resends the confirmation email |
+| user_google_email | string | yes | | Owning mailbox |
+| domain | string | no | null | Restrict quota to one sending domain |
+| send_as_email | string | except list and quota | | Gmail From address |
+| display_name | string | no | | Display name |
+| reply_to_address | string | no | | Reply-To address |
+| signature | string | no | | HTML signature. Empty clears it |
+| treat_as_alias | boolean | no | | Mark as an alias of the primary sender |
+| is_default | boolean | no | | Set true on update to make this address the default |
+| smtp_msa | object | no | | SMTP host, port, username, password and securityMode |
 
 ---
 

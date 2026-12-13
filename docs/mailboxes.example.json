@@ -1,0 +1,27 @@
+{
+  "mailboxes": [
+    {
+      "address": "ops@example.org",
+      "purpose": "Operations and customer replies",
+      "default": true,
+      "send_as": [
+        {"address": "ops@example.org", "is_default": true},
+        {"address": "support@store.example", "display_name": "Store Support", "is_default": false}
+      ],
+      "notes": "Use the store alias for customer questions."
+    },
+    {
+      "address": "archive@example.org",
+      "purpose": "Historical correspondence",
+      "default": false,
+      "send_as": []
+    }
+  ],
+  "automated_senders": [
+    "notifications.example.org",
+    "no-reply@accounts.example.org"
+  ],
+  "ignore_senders": ["receipts@billing.example", "@digest.example", "weekly-digest"],
+  "ignore_label": "agent/ignore",
+  "refreshed_at": null
+}

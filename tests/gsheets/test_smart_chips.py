@@ -71,7 +71,7 @@ def test_create_chip_cell_data_drive_url():
 
 def test_create_chip_cell_data_person_email():
     """Email string creates a personProperties chip."""
-    email = "antoine.beaubien@gmail.com"
+    email = "jane.doe@example.com"
     cell = _create_chip_cell_data(email)
     assert cell is not None
     assert cell["userEnteredValue"] == {"stringValue": "@"}

@@ -38,8 +38,8 @@ def _fake_thread_response() -> dict:
                 "labelIds": ["INBOX"],
                 "payload": {
                     "headers": [
-                        {"name": "From", "value": "Alex <alex@alexreynolds.com>"},
-                        {"name": "Reply-To", "value": "alex-support@alexreynolds.com"},
+                        {"name": "From", "value": "Jane <jane@owner.test>"},
+                        {"name": "Reply-To", "value": "jane-support@owner.test"},
                         {"name": "To", "value": "vendor@example.com"},
                         {"name": "Date", "value": "Mon, 14 Apr 2026 09:00:00 -0400"},
                         {"name": "Subject", "value": "Test thread"},
@@ -54,7 +54,7 @@ def _fake_thread_response() -> dict:
                 "payload": {
                     "headers": [
                         {"name": "From", "value": "Vendor <vendor@example.com>"},
-                        {"name": "To", "value": "alex@alexreynolds.com"},
+                        {"name": "To", "value": "jane@owner.test"},
                         {"name": "Date", "value": "Tue, 15 Apr 2026 10:00:00 -0400"},
                         {"name": "Subject", "value": "Re: Test thread"},
                     ],
@@ -88,15 +88,13 @@ async def test_default_returns_string_unchanged_behavior():
     result = await _unwrap(get_gmail_thread_content)(
         service=service,
         thread_id="t1",
-        user_google_email="alex@alexreynolds.com",
+        user_google_email="jane@owner.test",
     )
 
     assert isinstance(result, str)
-    assert "Thread ID: t1" in result
-    assert "alex@alexreynolds.com" in result or "Alex" in result
-    assert "Reply-To: alex-support@alexreynolds.com" in result
-    assert "To: vendor@example.com" in result
-    assert "Cc: [not present in Gmail response]" in result
+    assert result.startswith("thread t1 · Test thread · jane@owner.test")
+    assert "reply-to jane-support@owner.test" in result
+    assert "→ vendor@example.com" in result
 
 
 @pytest.mark.asyncio
@@ -107,7 +105,7 @@ async def test_include_analysis_true_returns_dict_with_both_keys():
     result = await _unwrap(get_gmail_thread_content)(
         service=service,
         thread_id="t1",
-        user_google_email="alex@alexreynolds.com",
+        user_google_email="jane@owner.test",
         include_analysis=True,
     )
 
@@ -131,12 +129,14 @@ async def test_recipient_headers_are_complete_in_content_and_analysis():
     result = await _unwrap(get_gmail_thread_content)(
         service=service,
         thread_id="t1",
-        user_google_email="alex@alexreynolds.com",
+        user_google_email="jane@owner.test",
         include_analysis=True,
     )
 
-    assert "To: vendor@example.com, stakeholder@example.com" in result["content"]
-    assert "Cc: copied@example.com" in result["content"]
+    assert (
+        "→ vendor@example.com, stakeholder@example.com cc copied@example.com"
+        in result["content"]
+    )
     assert {"stakeholder@example.com", "copied@example.com"} <= set(
         result["analysis"]["participants"]
     )
@@ -152,14 +152,10 @@ async def test_thread_subject_header_is_case_insensitive(header_name):
     result = await _unwrap(get_gmail_thread_content)(
         service=service,
         thread_id="t1",
-        user_google_email="alex@alexreynolds.com",
+        user_google_email="jane@owner.test",
     )
 
-    assert result.splitlines()[:3] == [
-        "Thread ID: t1",
-        "Subject: Test thread",
-        "Messages: 2",
-    ]
+    assert result.startswith("thread t1 · Test thread · ")
 
 
 @pytest.mark.asyncio
@@ -170,11 +166,14 @@ async def test_analysis_keys_match_helper_contract():
     result = await _unwrap(get_gmail_thread_content)(
         service=service,
         thread_id="t1",
-        user_google_email="alex@alexreynolds.com",
+        user_google_email="jane@owner.test",
         include_analysis=True,
     )
 
     expected_keys = {
+        "reply_from",
+        "via",
+        "automated",
         "thread_id",
         "thread_subject",
         "last_sender",
@@ -199,7 +198,7 @@ async def test_analysis_ball_in_court_correct_for_vendor_last():
     result = await _unwrap(get_gmail_thread_content)(
         service=service,
         thread_id="t1",
-        user_google_email="alex@alexreynolds.com",
+        user_google_email="jane@owner.test",
         include_analysis=True,
     )
 
@@ -220,12 +219,12 @@ async def test_content_parity_across_flag_values():
     str_result = await _unwrap(get_gmail_thread_content)(
         service=service_a,
         thread_id="t1",
-        user_google_email="alex@alexreynolds.com",
+        user_google_email="jane@owner.test",
     )
     dict_result = await _unwrap(get_gmail_thread_content)(
         service=service_b,
         thread_id="t1",
-        user_google_email="alex@alexreynolds.com",
+        user_google_email="jane@owner.test",
         include_analysis=True,
     )
 

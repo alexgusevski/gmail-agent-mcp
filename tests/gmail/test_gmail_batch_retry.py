@@ -10,7 +10,7 @@ Covers:
 import os
 import ssl
 import sys
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from googleapiclient.errors import HttpError
@@ -152,7 +152,7 @@ async def test_batch_refetches_only_rate_limited_sub_requests(monkeypatch):
     service.new_batch_http_request.side_effect = lambda callback: _FakeBatch(callback)
 
     # Keep the redo backoff near-zero so the test runs fast.
-    monkeypatch.setattr("gmail.gmail_tools.GMAIL_RATE_LIMIT_BACKOFF", 0)
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
     result = await _unwrap(get_gmail_messages_content_batch)(
         service=service,
@@ -188,7 +188,7 @@ async def test_batch_does_not_refetch_non_retryable_errors(monkeypatch):
     service = Mock()
     service.users().messages().get.side_effect = message_get
     service.new_batch_http_request.side_effect = lambda callback: _FakeBatch(callback)
-    monkeypatch.setattr("gmail.gmail_tools.GMAIL_RATE_LIMIT_BACKOFF", 0)
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
     result = await _unwrap(get_gmail_messages_content_batch)(
         service=service,
@@ -227,7 +227,7 @@ async def test_thread_batch_refetches_rate_limited_thread(monkeypatch):
     service = Mock()
     service.users().threads().get.side_effect = thread_get
     service.new_batch_http_request.side_effect = lambda callback: _FakeBatch(callback)
-    monkeypatch.setattr("gmail.gmail_tools.GMAIL_RATE_LIMIT_BACKOFF", 0)
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
     result = await _unwrap(get_gmail_threads_content_batch)(
         service=service,
@@ -277,7 +277,8 @@ async def test_message_retry_uses_three_backoffs(monkeypatch):
     assert error is None
     assert message["id"] == "msg-1"
     assert attempts == 4
-    assert sleeps == [1, 2, 4]
+    assert len(sleeps) == 3
+    assert all(2**i <= delay <= 2**i + 0.5 for i, delay in enumerate(sleeps))
 
 
 @pytest.mark.asyncio
@@ -313,7 +314,7 @@ async def test_message_batch_failure_does_not_restart_exhausted_retries(monkeypa
     )
 
     assert "⚠️ Message msg-1" in result
-    assert attempts == 4
+    assert attempts == 6
 
 
 @pytest.mark.asyncio
@@ -348,5 +349,5 @@ async def test_thread_batch_failure_does_not_restart_exhausted_retries(monkeypat
         user_google_email="user@example.com",
     )
 
-    assert "⚠️ Thread thread-1" in result
-    assert attempts == 4
+    assert "ERROR thread thread-1" in result
+    assert attempts == 6

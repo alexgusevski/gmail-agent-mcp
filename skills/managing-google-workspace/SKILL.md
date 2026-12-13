@@ -74,13 +74,18 @@ For server options, transport, auth modes, tool filtering, and deployment: [refe
 
 | Task | Tool |
 |------|------|
+| List inboxes, aliases and quota usage | `gmail_mailboxes` |
+| Ignore threads or classify senders | `gmail_ignore` |
 | Search/find emails | `search_gmail_messages` |
+| Search + read threads in one call, across accounts | `gmail_query` |
 | Read one email, or page a long body | `get_gmail_message_content` (`page_offset`, `page_size`, `expected_sha256`) |
 | Read multiple emails | `get_gmail_messages_content_batch` |
 | Read a thread | `get_gmail_thread_content` |
 | Read multiple threads | `get_gmail_threads_content_batch` |
 | Send email (new or reply) | `send_gmail_message` |
 | Create draft | `draft_gmail_message` |
+| List, read, edit, send or delete Gmail drafts | `manage_gmail_draft` |
+| Inspect or manage Gmail From addresses | `manage_gmail_send_as` |
 | Download attachment | `get_gmail_attachment_content` |
 | Add/remove labels (one) | `modify_gmail_message_labels` |
 | Add/remove labels (batch) | `batch_modify_gmail_message_labels` |

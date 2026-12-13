@@ -145,7 +145,8 @@ def _mock_gmail_service():
                 "isDefault": True,
                 "treatAsAlias": False,
                 "verificationStatus": "accepted",
-            }
+            },
+            {"sendAsEmail": "alias@example.com", "verificationStatus": "accepted"},
         ]
     }
     return service
@@ -451,6 +452,7 @@ async def test_draft_gmail_message_explicit_send_as_overrides_default():
                 "signature": "<div>Explicit alias signature</div>",
                 "isPrimary": False,
                 "isDefault": False,
+                "verificationStatus": "accepted",
             },
         ]
     }
@@ -480,7 +482,7 @@ async def test_draft_gmail_message_explicit_send_as_overrides_default():
 
 
 @pytest.mark.asyncio
-async def test_draft_gmail_message_explicit_send_as_skips_lookup_without_signature():
+async def test_draft_gmail_message_explicit_send_as_checks_alias_without_signature():
     mock_service = _mock_gmail_service()
     mock_service.users().drafts().create().execute.return_value = {
         "id": "draft_explicit_alias_no_signature"
@@ -504,7 +506,7 @@ async def test_draft_gmail_message_explicit_send_as_skips_lookup_without_signatu
     parsed = _parse_raw_message(raw_message)
 
     assert parsed["From"] == "alias@example.com"
-    assert list_mock.call_count == 0
+    list_mock.assert_called_once_with(userId="me")
 
 
 @pytest.mark.asyncio
@@ -683,6 +685,7 @@ async def test_send_gmail_message_appends_send_as_alias_signature_html():
                 "sendAsEmail": "alias@example.com",
                 "isPrimary": False,
                 "signature": "<div>Alias,<br>Team</div>",
+                "verificationStatus": "accepted",
             },
         ]
     }
@@ -752,9 +755,8 @@ async def test_send_gmail_message_skips_signature_when_disabled():
         include_signature=False,
     )
 
-    # When include_signature is False we must NOT call the settings endpoint
-    # at all (avoids requiring the gmail.settings.basic scope).
-    assert list_mock.call_count == 0
+    # The default From identity still comes from Gmail's send-as settings.
+    assert list_mock.call_count == 1
 
     send_kwargs = (
         mock_service.users.return_value.messages.return_value.send.call_args.kwargs
@@ -2224,9 +2226,8 @@ async def test_forward_uses_send_as_display_name(tool, from_name, expected_from)
 
 
 @pytest.mark.asyncio
-async def test_send_forward_without_signature_skips_send_as_lookup():
-    """With signatures disabled the send-forward path never touches the
-    settings endpoint, matching the regular send path; From stays bare."""
+async def test_send_forward_without_signature_resolves_default_send_as():
+    """The forward resolves Gmail's default From even without a signature."""
     service = _mock_gmail_service()
     service.users().messages().get().execute.return_value = _thread_message(
         "original", text="Original body"
@@ -2243,7 +2244,7 @@ async def test_send_forward_without_signature_skips_send_as_lookup():
 
     raw = service.users().messages().send.call_args.kwargs["body"]["raw"]
     assert str(_parse_raw_message(raw)["From"]) == "user@example.com"
-    service.users().settings().sendAs().list.assert_not_called()
+    service.users().settings().sendAs().list.assert_called_once_with(userId="me")
 
 
 @pytest.mark.asyncio

@@ -21,21 +21,21 @@ def test_format_message_header_lines_includes_reply_to_when_present():
     """When Reply-To is in the headers dict, it must appear in the output."""
     headers = {
         "Subject": "Test",
-        "From": "Alex <alex@example.com>",
-        "Reply-To": "alex-support@example.com",
+        "From": "Jane <jane@example.com>",
+        "Reply-To": "jane-support@example.com",
         "Date": "Mon, 14 Apr 2026 09:00:00 -0400",
     }
 
     lines = _format_message_header_lines(headers)
 
-    assert "Reply-To: alex-support@example.com" in lines
+    assert "Reply-To: jane-support@example.com" in lines
 
 
 def test_format_message_header_lines_omits_reply_to_when_absent():
     """Without Reply-To in the headers dict, no Reply-To line is emitted."""
     headers = {
         "Subject": "Test",
-        "From": "Alex <alex@example.com>",
+        "From": "Jane <jane@example.com>",
         "Date": "Mon, 14 Apr 2026 09:00:00 -0400",
     }
 

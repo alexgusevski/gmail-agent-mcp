@@ -291,11 +291,16 @@ def _render_paginated_message_body(
 
 
 async def _fetch_paginated_message_body(
-    service, message_id, body_format, formatter, limit
+    service, message_id, body_format, formatter, limit, account
 ):
     """Read and render a bounded message for the page cache."""
-    response = await asyncio.to_thread(
-        service.users().messages().get(userId="me", id=message_id, format="raw").execute
+    from gmail.mailbox_io import execute
+
+    response = await execute(
+        lambda: (
+            service.users().messages().get(userId="me", id=message_id, format="raw")
+        ),
+        account=account,
     )
     encoded = response.get("raw")
     if not isinstance(encoded, str) or not encoded:
@@ -369,7 +374,7 @@ async def read_gmail_message_page(
     body = cached[1] if cached is not None else None
     if body is None:
         body = await _fetch_paginated_message_body(
-            service, message_id, body_format, formatter, limit
+            service, message_id, body_format, formatter, limit, account
         )
         cost = sys.getsizeof(body[0]) + 256
         if key is not None and cost <= _PAGE_CACHE_BYTES:
@@ -451,10 +456,10 @@ def build_label_color(
 
 def _normalize_email(address: str) -> str:
     """Lowercase an email address and strip plus-addressing so that
-    e.g. 'Alex <alex+foo@scopestack.io>' normalizes to 'alex@scopestack.io'.
+    e.g. 'Jane <jane+foo@example.org>' normalizes to 'jane@example.org'.
 
-    This is the key primitive for 'is this message from Alex?' checks - plus
-    addresses are Alex, not a third party.
+    This is the key primitive for 'is this message from Jane?' checks - plus
+    addresses are Jane, not a third party.
     """
     _name, addr = parseaddr(address or "")
     addr = addr.lower().strip()
@@ -561,25 +566,32 @@ async def _fetch_with_retry(
 
 
 async def _fetch_body_data(
-    service, message_id: Optional[str], attachment_id: str, body: Dict[str, Any]
+    service,
+    message_id: Optional[str],
+    attachment_id: str,
+    body: Dict[str, Any],
+    account,
 ) -> Optional[str]:
     """Store an attachment-backed body part's data on ``body``; return why it failed."""
     try:
         ensure_within_file_size_limit(
             body.get("size"), file_id=attachment_id, kind="message body"
         )
-        _, response, error = await _fetch_with_retry(
-            lambda: (
-                service.users()
-                .messages()
-                .attachments()
-                .get(userId="me", messageId=message_id, id=attachment_id)
-            ),
-            item_id=attachment_id,
-            item_label="message body",
-            log_prefix="fetch_attachment_backed_bodies",
-        )
-        if error is not None:
+        from gmail.mailbox_io import execute, rate_limited
+
+        try:
+            response = await execute(
+                lambda: (
+                    service.users()
+                    .messages()
+                    .attachments()
+                    .get(userId="me", messageId=message_id, id=attachment_id)
+                ),
+                account=account,
+            )
+        except Exception as error:
+            if account and rate_limited(error):
+                raise
             return f"Could not fetch message body {attachment_id}: {error}"
         response = response or {}
         ensure_within_file_size_limit(
@@ -600,7 +612,7 @@ async def _fetch_body_data(
 
 
 async def fetch_attachment_backed_bodies(
-    service, messages: Iterable[Mapping[str, Any]]
+    service, messages: Iterable[Mapping[str, Any]], *, account=None
 ) -> List[str]:
     """Fill in the text/plain and text/html bodies Gmail stores behind an attachmentId.
 
@@ -618,7 +630,7 @@ async def fetch_attachment_backed_bodies(
             attachment_id = None if part.get("filename") else body.get("attachmentId")
             if mime_type in wanted and not body.get("data") and attachment_id:
                 error = await _fetch_body_data(
-                    service, message.get("id"), attachment_id, body
+                    service, message.get("id"), attachment_id, body, account
                 )
                 if error:
                     failures[mime_type] = error
@@ -631,11 +643,15 @@ async def fetch_attachment_backed_bodies(
     return errors
 
 
-async def send_message_once(service, send_body: Dict[str, Any]) -> Dict[str, Any]:
+class AmbiguousGmailSendError(ToolExecutionError):
+    """Gmail may have sent the message before the request failed."""
+
+
+async def send_message_once(request) -> Dict[str, Any]:
     """Send a message without retries, flagging failures that may have delivered it."""
     try:
         return await asyncio.to_thread(
-            service.users().messages().send(userId="me", body=send_body).execute,
+            request.execute,
             num_retries=0,
         )
     except (
@@ -647,26 +663,10 @@ async def send_message_once(service, send_body: Dict[str, Any]) -> Dict[str, Any
     ) as error:
         if isinstance(error, HttpError) and (_http_error_status(error) or 0) < 500:
             raise
-        raise ToolExecutionError(
+        raise AmbiguousGmailSendError(
             f"Gmail send failed with an ambiguous error ({error}), so the message "
             "may already have been delivered. Check the Sent folder before sending again."
         ) from error
-
-
-def _retryable_result_ids(
-    results: Mapping[str, Mapping[str, Any]], item_ids: Iterable[str]
-) -> list[str]:
-    """IDs whose batch sub-request failed with a transient, retryable error.
-
-    The batch API reports per-sub-request errors inside an otherwise successful
-    response, so these are invisible to any client-side retry and have to be
-    re-fetched individually.
-    """
-    return [
-        item_id
-        for item_id in item_ids
-        if _is_retryable_error(results.get(item_id, {}).get("error"))
-    ]
 
 
 def _parse_date_header(
@@ -743,7 +743,7 @@ def _derive_reply_headers(
     derived_references = references
 
     if not thread_message_ids and not target:
-        return derived_in_reply_to, derived_references
+        return derived_in_reply_to, derived_references or derived_in_reply_to
 
     target_message_id = target.get("message_id") if target else None
     if not derived_in_reply_to:
@@ -1029,10 +1029,12 @@ class _HTMLBlockTextExtractor(HTMLParser):
         }
     )
 
-    def __init__(self):
+    def __init__(self, *, skip_blockquotes=False):
         super().__init__()
         self._text = []
         self._skip = False
+        self._skip_blockquotes = skip_blockquotes
+        self._quote_depth = 0
 
     def _append_line_break(self, *, force: bool = False) -> None:
         """Append a structural break, optionally preserving an empty line."""
@@ -1042,6 +1044,10 @@ class _HTMLBlockTextExtractor(HTMLParser):
             self._text.append("\n")
 
     def handle_starttag(self, tag, attrs):
+        if self._skip_blockquotes and not self._skip and tag == "blockquote":
+            self._quote_depth += 1
+        if self._quote_depth:
+            return
         if tag in ("script", "style"):
             self._skip = True
             return
@@ -1063,6 +1069,12 @@ class _HTMLBlockTextExtractor(HTMLParser):
                 self._text.append(" ")
 
     def handle_endtag(self, tag):
+        if self._quote_depth:
+            if tag == "blockquote":
+                self._quote_depth -= 1
+                if not self._quote_depth:
+                    self._append_line_break()
+            return
         # Closing a block ends its visual line. _append_line_break avoids a
         # duplicate when the block already ended with a nested block or <br>.
         if tag in ("script", "style"):
@@ -1071,7 +1083,7 @@ class _HTMLBlockTextExtractor(HTMLParser):
             self._append_line_break()
 
     def handle_data(self, data):
-        if not self._skip:
+        if not self._skip and not self._quote_depth:
             # HTML collapses source whitespace. Convert it here so formatting
             # newlines in pretty-printed markup cannot become visible breaks;
             # only the structural delimiters above emit "\n".
@@ -1125,14 +1137,14 @@ def decode_part_body(part: Mapping[str, Any]) -> str:
     return raw.decode("utf-8", errors="ignore")
 
 
-def html_to_text_preserving_breaks(html_content: str) -> str:
+def html_to_text_preserving_breaks(html_content: str, *, skip_blockquotes=False) -> str:
     """Convert HTML to plain text, keeping block boundaries as line breaks.
 
     Falls back to the original markup if parsing fails, so a malformed body is
     still delivered as *something* rather than an empty part.
     """
     try:
-        parser = _HTMLBlockTextExtractor()
+        parser = _HTMLBlockTextExtractor(skip_blockquotes=skip_blockquotes)
         parser.feed(html_content)
         # feed() withholds any tail that could still turn out to be an
         # incomplete construct -- a trailing "&" or an unterminated entity.
@@ -1765,14 +1777,41 @@ def _wrap_signature_html(signature_html: str) -> str:
     )
 
 
-async def _get_send_as_entries(service) -> List[Dict[str, Any]]:
+_SEND_AS_CACHE_TTL = 180
+_send_as_cache: OrderedDict[str, tuple[float, List[Dict[str, Any]]]] = OrderedDict()
+
+
+def _invalidate_send_as_cache(account: str) -> None:
+    _send_as_cache.pop(account.strip().lower(), None)
+
+
+def _cache_send_as_entries(account: str, entries: List[Dict[str, Any]]) -> None:
+    account = account.strip().lower()
+    _send_as_cache[account] = (monotonic() + _SEND_AS_CACHE_TTL, entries)
+    _send_as_cache.move_to_end(account)
+    if len(_send_as_cache) > 128:
+        _send_as_cache.popitem(last=False)
+
+
+async def _get_send_as_entries(
+    service, *, verified_for: Optional[str] = None
+) -> List[Dict[str, Any]]:
     """Fetch the account's Gmail send-as settings."""
+    account = verified_for.strip().lower() if verified_for else None
+    cached = _send_as_cache.get(account) if account else None
+    if cached and cached[0] > monotonic():
+        return cached[1]
     try:
         response = await asyncio.to_thread(
             service.users().settings().sendAs().list(userId="me").execute
         )
     except HttpError as e:
         if _is_benign_signature_http_error(e):
+            if account:
+                raise ToolExecutionError(
+                    "Could not verify the From address because Gmail denied access "
+                    "to this mailbox's send-as list. Grant Gmail read access and retry."
+                ) from e
             logger.info(
                 "Skipping Gmail send-as lookup: missing auth/scope for settings endpoint."
             )
@@ -1783,7 +1822,10 @@ async def _get_send_as_entries(service) -> List[Dict[str, Any]]:
         logger.error(f"Failed to fetch Gmail send-as settings: {e}", exc_info=True)
         raise _signature_fetch_tool_error(e) from e
 
-    return response.get("sendAs", [])
+    entries = response.get("sendAs", [])
+    if account:
+        _cache_send_as_entries(account, entries)
+    return entries
 
 
 def _find_send_as_entry(
@@ -1802,65 +1844,65 @@ def _find_send_as_entry(
 
 
 def _send_as_entry_is_usable(entry: Dict[str, Any]) -> bool:
-    """True unless Gmail reports this send-as entry as pending verification."""
-    return entry.get("verificationStatus") != "pending"
+    # Gmail omits verificationStatus for the mailbox's primary address.
+    return bool(entry.get("isPrimary") or entry.get("verificationStatus") == "accepted")
 
 
 async def _get_send_as_identity_and_signature(
     service,
     from_email: Optional[str],
     fallback_email: str,
-    require_match: bool = True,
+    *,
+    use_default: bool = True,
+    require_default: bool = False,
 ) -> tuple[str, str, str]:
     """Resolve (sender_email, display_name, signature_html) for a send-as identity.
 
-    ``display_name`` is the name Gmail web renders in the From line, or "" when
-    unset. With require_match, raises when from_email is not a usable send-as
-    address, since Gmail would silently send from the default address instead;
-    without it, an unlisted from_email takes the primary entry's signature.
-    Validation is skipped when the send-as list is unreadable.
+    An explicit address must match the primary address or an accepted alias.
     """
-    send_as_entries = await _get_send_as_entries(service)
+    send_as_entries = await _get_send_as_entries(
+        service, verified_for=fallback_email if from_email or require_default else None
+    )
     selected_entry = None
 
     if from_email:
-        if not send_as_entries:
-            return from_email, "", ""
         selected_entry = _find_send_as_entry(send_as_entries, from_email)
-        if not require_match:
-            selected_entry = selected_entry or next(
-                (entry for entry in send_as_entries if entry.get("isPrimary")),
-                send_as_entries[0],
-            )
-        elif selected_entry is None or not _send_as_entry_is_usable(selected_entry):
+        if selected_entry is None or not _send_as_entry_is_usable(selected_entry):
             accepted = [
                 entry.get("sendAsEmail", "")
                 for entry in send_as_entries
-                if _send_as_entry_is_usable(entry)
+                if entry.get("sendAsEmail") and _send_as_entry_is_usable(entry)
             ]
             raise ToolExecutionError(
-                f"'{from_email}' is not an accepted 'Send mail as' address for this "
-                f"mailbox, and Gmail would silently send from the default address "
-                f"instead. Accepted: {', '.join(accepted) or '(none)'}. Add the "
-                f"address under Gmail Settings > Accounts > Send mail as, or omit "
-                f"from_email to use the default sender."
+                f"'{from_email}' is not an accepted 'Send mail as' address for "
+                f"{fallback_email}. Verified addresses: "
+                f"{', '.join(accepted) or '(none)'}."
             )
     else:
-        selected_entry = next(
-            (entry for entry in send_as_entries if entry.get("isDefault")), None
-        )
+        if use_default:
+            selected_entry = next(
+                (
+                    entry
+                    for entry in send_as_entries
+                    if entry.get("isDefault")
+                    and (not require_default or _send_as_entry_is_usable(entry))
+                ),
+                None,
+            )
+        else:
+            selected_entry = _find_send_as_entry(send_as_entries, fallback_email)
         if selected_entry is None:
             selected_entry = next(
                 (entry for entry in send_as_entries if entry.get("isPrimary")), None
             )
-        if selected_entry is None and send_as_entries:
+        if selected_entry is None and send_as_entries and not require_default:
             selected_entry = send_as_entries[0]
 
     sender_email = from_email or fallback_email
     display_name = ""
     signature_html = ""
     if selected_entry:
-        if not from_email:
+        if from_email or use_default:
             sender_email = selected_entry.get("sendAsEmail") or fallback_email
         display_name = (selected_entry.get("displayName") or "").strip()
         signature_html = selected_entry.get("signature", "") or ""

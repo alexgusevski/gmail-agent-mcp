@@ -128,10 +128,13 @@ def test_log_level_override_survives_import_time_basic_config(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_search_gmail_messages_hides_query_from_info(caplog):
+async def test_search_gmail_messages_hides_query_from_info(caplog, tmp_path, monkeypatch):
     """The flagship search tool: Gmail queries carry names and sensitive
     terms, so the value lives at DEBUG and INFO carries only its length."""
     from gmail.gmail_tools import search_gmail_messages
+
+    monkeypatch.setenv("GMAIL_QUOTA_DIR", str(tmp_path / "quota"))
+    monkeypatch.setenv("GMAIL_MAILBOXES_FILE", str(tmp_path / "mailboxes.json"))
 
     service = Mock()
     service.users().messages().list().execute.return_value = {"messages": []}
@@ -140,6 +143,7 @@ async def test_search_gmail_messages_hides_query_from_info(caplog):
         await _unwrap(search_gmail_messages)(
             service=service,
             user_google_email="user@example.com",
+            accounts=["user@example.com"],
             query=SECRET,
         )
 

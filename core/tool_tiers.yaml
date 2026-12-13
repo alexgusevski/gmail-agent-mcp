@@ -1,6 +1,9 @@
 gmail:
   core:
     - search_gmail_messages
+    - gmail_query
+    - gmail_mailboxes
+    - gmail_ignore
     - get_gmail_message_content
     - get_gmail_messages_content_batch
     - send_gmail_message
@@ -12,6 +15,8 @@ gmail:
     - list_gmail_labels
     - manage_gmail_label
     - draft_gmail_message
+    - manage_gmail_draft
+    - manage_gmail_send_as
     - list_gmail_filters
     - manage_gmail_filter
 

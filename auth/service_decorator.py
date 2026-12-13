@@ -23,6 +23,7 @@ from auth.gateway_identity import (
     get_verified_gateway_principal,
 )
 from auth.request_identity import get_request_identity
+from auth.permissions import get_allowed_scopes_set
 from core.config import USER_GOOGLE_EMAIL as _ENV_USER_EMAIL
 from auth.oauth21_session_store import (
     get_auth_provider,
@@ -45,6 +46,7 @@ from auth.scopes import (
     GMAIL_MODIFY_SCOPE,
     GMAIL_LABELS_SCOPE,
     GMAIL_SETTINGS_BASIC_SCOPE,
+    GMAIL_SETTINGS_SHARING_SCOPE,
     DRIVE_SCOPE,
     DRIVE_READONLY_SCOPE,
     DRIVE_FILE_SCOPE,
@@ -76,6 +78,7 @@ from auth.scopes import (
     SCRIPT_EXTERNAL_REQUEST_SCOPE,
     SCRIPT_SCRIPTAPP_SCOPE,
     has_required_scopes,
+    is_read_only_mode,
 )
 
 logger = logging.getLogger(__name__)
@@ -777,6 +780,8 @@ def require_google_service(
     service_type: str,
     scopes: Union[str, List[str]],
     version: Optional[str] = None,
+    *,
+    action_scopes: Optional[Dict[str, Union[str, List[str]]]] = None,
 ):
     """
     Decorator that automatically handles Google service authentication and injection.
@@ -785,6 +790,7 @@ def require_google_service(
         service_type: Type of Google service ("gmail", "drive", "calendar", etc.)
         scopes: Required scopes (can be scope group names or actual URLs)
         version: Service version (defaults to standard version for service type)
+        action_scopes: Required scope overrides for tools with an action parameter.
 
     Usage:
         @require_google_service("gmail", "gmail_read")
@@ -847,10 +853,34 @@ def require_google_service(
             service_version = version or config["version"]
 
             # Resolve scopes
-            resolved_scopes = _resolve_scopes(scopes)
+            required_scopes = scopes
+            if action_scopes:
+                action = wrapper_sig.bind_partial(*args, **kwargs).arguments.get(
+                    "action"
+                )
+                required_scopes = action_scopes.get(action, scopes)
+            resolved_scopes = _resolve_scopes(required_scopes)
 
             try:
                 tool_name = func.__name__
+                if (
+                    GMAIL_SETTINGS_SHARING_SCOPE in resolved_scopes
+                    and not is_service_account_enabled()
+                ):
+                    raise GoogleScopeError(
+                        "This action requires a service account with Workspace "
+                        "domain-wide delegation"
+                    )
+                if required_scopes != scopes:
+                    allowed_scopes = get_allowed_scopes_set()
+                    if is_read_only_mode() or (
+                        allowed_scopes is not None
+                        and not set(resolved_scopes).issubset(allowed_scopes)
+                    ):
+                        raise GoogleScopeError(
+                            f"Action '{action}' is disabled by the server permission "
+                            f"flags. Requires {', '.join(resolved_scopes)}"
+                        )
 
                 # Log requested user identity for audit visibility.
                 logger.info(

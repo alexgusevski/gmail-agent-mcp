@@ -80,7 +80,7 @@ def test_prepare_gmail_message_high_priority_sets_headers() -> None:
     raw, _, _, _ = _prepare_gmail_message(
         subject="Hello",
         body="Body",
-        to="alex@example.com",
+        to="jane@example.com",
         priority="high",
     )
     message = _parse(raw)
@@ -92,7 +92,7 @@ def test_prepare_gmail_message_high_priority_sets_headers() -> None:
 
 def test_prepare_gmail_message_default_has_no_priority_headers() -> None:
     raw, _, _, _ = _prepare_gmail_message(
-        subject="Hello", body="Body", to="alex@example.com"
+        subject="Hello", body="Body", to="jane@example.com"
     )
     message = _parse(raw)
 
@@ -106,7 +106,7 @@ def test_prepare_gmail_message_web_low_priority_sets_headers() -> None:
         subject="Hello",
         plain_body="Body",
         html_body="<div>Body</div>",
-        to="alex@example.com",
+        to="jane@example.com",
         priority="low",
     )
     message = _parse(raw)
@@ -121,7 +121,7 @@ def test_prepare_gmail_message_web_default_has_no_priority_headers() -> None:
         subject="Hello",
         plain_body="Body",
         html_body="<div>Body</div>",
-        to="alex@example.com",
+        to="jane@example.com",
     )
     message = _parse(raw)
 
@@ -146,7 +146,7 @@ async def test_tools_carry_priority_on_every_assembly_path(
     await _unwrap(tool)(
         service=service,
         user_google_email="user@example.com",
-        to="alex@example.com",
+        to="jane@example.com",
         include_signature=False,
         attachments=attachments,
         priority="low",

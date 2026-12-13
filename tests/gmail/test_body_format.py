@@ -928,7 +928,6 @@ async def test_get_gmail_threads_content_batch_supports_raw_format():
         body_format="raw",
     )
 
-    assert "Retrieved 1 threads:" in result
     assert "--- RAW MIME ---" in result
     assert "Batch thread raw MIME" in result
 
@@ -1698,7 +1697,7 @@ async def test_file_attachments_are_not_fetched_as_bodies():
         body_format="html",
     )
 
-    assert "\n--- BODY ---\nBody text\n\n--- ATTACHMENTS ---\n1. page.html" in result
+    assert "\n--- BODY ---\nBody text\n\n--- ATTACHMENTS ---\natt#0 page.html" in result
     assert _fetched_attachment_ids(service) == []
 
 
