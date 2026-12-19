@@ -128,7 +128,9 @@ def test_log_level_override_survives_import_time_basic_config(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_search_gmail_messages_hides_query_from_info(caplog, tmp_path, monkeypatch):
+async def test_search_gmail_messages_hides_query_from_info(
+    caplog, tmp_path, monkeypatch
+):
     """The flagship search tool: Gmail queries carry names and sensitive
     terms, so the value lives at DEBUG and INFO carries only its length."""
     from gmail.gmail_tools import search_gmail_messages
